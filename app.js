@@ -203,8 +203,16 @@ function render() {
   stayAwake();
 }
 
+// Az iOS indításkor néha nem adja oda elsőre a tárolót. Ilyenkor újrapróbáljuk, hogy ne maradjon üres a képernyő.
+const readAll = (tries = 5) => store('readonly', s => s.getAll()).catch(async e => {
+  if (!tries) throw e;
+  await new Promise(r => setTimeout(r, 300));
+  return readAll(tries - 1);
+});
+
 async function refresh(showKey) {
-  trips = groupTrips(await store('readonly', s => s.getAll()));
+  trips = groupTrips(await readAll());
+  if (trips.length) navigator.storage?.persist?.(); // kérjük az iOS-t, hogy helyhiánynál se törölje a jegyeket
   // Magától csak a még hátralévő utazás nyílik meg, az archívumot te választod ki.
   current = showKey ? trips.findIndex(t => tripKey(t[0]) === showKey) : trips.findIndex(t => !isPast(t[0]));
   render();
@@ -251,7 +259,6 @@ async function addFiles(files) {
     else failed.push(file.name);
   }
   if (added) {
-    navigator.storage?.persist?.();
     await refresh(tripKey(added));
     if (isPast(added)) toast('Ez az utazás már elmúlt, az archívumba került.');
   }
@@ -291,7 +298,6 @@ async function syncGmail(manual) {
   syncing = false;
   const tickets = added.filter(Boolean);
   if (tickets.length) {
-    navigator.storage?.persist?.();
     // Ha épp egy jegyet mutatsz, a kártya a helyén marad, az új utazás a menübe kerül.
     const open = trips[current], at = open && page();
     await refresh(open && tripKey(open[0]));
