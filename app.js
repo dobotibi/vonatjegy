@@ -67,11 +67,6 @@ const title = s => lower(s).replace(/(^|[\s-])(\p{L})/gu, (_, gap, c) => gap + c
 const holder = t => t.name ?? (/kutya/i.test(t.kind) ? 'Kutya' : t.kind);
 const firstName = t => holder(t).split(' ').at(-1);
 const longDate = t => new Date(t.departs).toLocaleDateString('hu', { month: 'long', day: 'numeric', weekday: 'long' });
-const minutes = hm => hm.split(':').reduce((h, m) => h * 60 + +m, 0);
-function duration({ dep, arr }) {
-  const d = (minutes(arr) - minutes(dep) + 1440) % 1440;
-  return [d >= 60 && `${Math.floor(d / 60)} ó`, d % 60 && `${d % 60} p`].filter(Boolean).join(' ');
-}
 
 const seatsOn = (leg, tickets) => tickets.flatMap(t => t.seats
   .filter(s => s.train?.split(' ').includes(leg.train))
@@ -82,42 +77,41 @@ const seatsOn = (leg, tickets) => tickets.flatMap(t => t.seats
 function legView(leg, ticket, tickets) {
   const seats = seatsOn(leg, tickets);
   const [cat, no, ...name] = (seats[0]?.train ?? leg.train).split(' ');
-  const time = v => { const n = el('time', '', v); n.dateTime = v; return n; };
-  const parts = [
-    el('div', 'op',
-      el('span', '', icon('i-train'), 'MÁV'),
-      el('span', '', name.length ? `${cat} ${no} ${title(name.join(' '))}` : `${leg.train}. sz. vonat`)),
-    el('div', 'route',
-      el('div', '', el('span', 'st', leg.from), el('span', 'st', leg.to)),
-      el('div', '', time(leg.dep), el('span', 'track', duration(leg)), time(leg.arr))),
-  ];
-  const cars = [...new Set(seats.map(s => s.car))]
-    .sort((a, b) => seats.some(s => s.civ === ticket.civ && s.car === b) - seats.some(s => s.civ === ticket.civ && s.car === a));
-  for (const car of cars) {
+  const own = seats.some(s => s.civ === ticket.civ);
+  const mine = car => seats.some(s => s.civ === ticket.civ && s.car === car);
+  const cars = [...new Set(seats.map(s => s.car))].sort((a, b) => mine(b) - mine(a));
+  const places = cars.map(car => {
     const here = seats.filter(s => s.car === car);
-    const own = seats.some(s => s.civ === ticket.civ);
-    parts.push(el('div', `place${here.length > 3 ? ' many' : ''}`,
-      el('div', '', el('span', 'label', 'Kocsi'), el('b', '', car)),
-      el('div', `seats${own ? ' own' : ''}`,
-        el('span', 'label', here.length > 1 ? 'Helyek' : 'Hely'),
-        el('div', 'row', ...here.map(s => el('div', `seat${s.civ === ticket.civ ? ' me' : ''}`, el('b', '', `${s.num}`), el('small', '', s.pos)))))));
-  }
-  return parts;
+    const row = el('div', 'row', ...here.map(s =>
+      el('div', `seat${s.civ === ticket.civ ? ' me' : ''}`, el('b', '', `${s.num}`), el('small', '', s.pos))));
+    // A sor szélessége betűméretben mérve: ebből tudja a CSS, mekkora szám fér ki.
+    row.style.setProperty('--w', here.reduce((w, s) => w + `${s.num}`.length * .64 + .38, -.38));
+    return el('div', 'place',
+      el('div', 'car', el('span', 'label', icon('i-car'), 'Kocsi'), el('b', '', car)),
+      el('div', `seats${own ? ' own' : ''}`, el('span', 'label', icon('i-seat'), here.length > 1 ? 'Helyek' : 'Hely'), row));
+  });
+  const stop = (time, station) => {
+    const node = el('time', '', time);
+    node.dateTime = time;
+    return el('div', 'stop', node, el('span', '', station));
+  };
+  return [...places, el('div', 'ride',
+    stop(leg.dep, leg.from), stop(leg.arr, leg.to),
+    el('span', 'label', icon('i-rail'), name.length ? `${cat} ${no} ${title(name.join(' '))}` : `${leg.train}. sz. vonat`))];
 }
 
 function passView(ticket, tickets) {
-  const field = (label, value) => el('div', '', el('span', 'label', label), value);
   const canvas = el('canvas');
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', `${holder(ticket)} vonalkódja`);
+  const legs = ticket.legs.flatMap(leg => legView(leg, ticket, tickets));
+  const places = legs.filter(n => n.className === 'place');
+  const dense = ticket.legs.length > 1 || places.length > 1 || places[0]?.querySelectorAll('.seat').length > 4;
   const pass = el('article', 'pass',
-    el('div', `face${ticket.legs.length > 1 ? ' multi' : ''}`,
-      ...ticket.legs.flatMap(leg => legView(leg, ticket, tickets)),
-      el('div', 'meta',
-        field('Utas', holder(ticket)),
-        field('Jegy', ticket.name ? ticket.fare : ticket.kind),
-        field('Osztály', ticket.legs[0].cls))),
-    el('div', 'stub', el('div', 'code', canvas), el('span', '', ticket.civ)));
+    el('div', 'stub', el('div', 'code', canvas), el('span', '', ticket.civ)),
+    el('div', `face${dense ? ' multi' : places.length ? '' : ' free'}`,
+      ...legs,
+      el('div', 'who', icon(/kutya/i.test(ticket.kind) ? 'i-paw' : 'i-user'), el('span', '', holder(ticket)))));
   pass.setAttribute('aria-label', holder(ticket));
   return pass;
 }
@@ -225,6 +219,22 @@ function toast(text) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
 }
 
+const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+
+/* — Betű: a Söhne nem tehető ki a nyilvános oldalra. Saját fájlból töltöd be, és csak a telefonon marad. — */
+async function loadFonts(fonts) {
+  const faces = Object.entries(fonts).map(([weight, data]) => new FontFace('Sohne', fromBase64(data), { weight }));
+  await Promise.all(faces.map(f => f.load()));
+  faces.forEach(f => document.fonts.add(f));
+  moveThumb();
+}
+async function addFonts(file) {
+  const text = await file.text();
+  await loadFonts(JSON.parse(text));
+  localStorage.fonts = text;
+  toast('A Söhne betű bekerült az appba.');
+}
+
 async function savePdf(pdf) {
   const ticket = await readTicket(await loadPdfjs(), pdf).catch(() => null);
   if (ticket) await store('readwrite', s => s.put({ ...ticket, pdf }));
@@ -235,6 +245,7 @@ async function addFiles(files) {
   const failed = [];
   let added;
   for (const file of files) {
+    if (file.name.endsWith('.json')) { await addFonts(file).catch(() => failed.push(file.name)); continue; }
     const ticket = await savePdf(new Uint8Array(await file.arrayBuffer()));
     if (ticket) added = ticket;
     else failed.push(file.name);
@@ -254,7 +265,6 @@ const ask = async (pair, id) => {
   const res = await fetch(url, { method: 'POST', body: JSON.stringify({ key, id }) });
   return res.json();
 };
-const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 const markPaired = () => document.documentElement.classList.toggle('paired', !!localStorage.pair);
 
 let syncing = false, lastSync = 0;
@@ -360,4 +370,5 @@ document.documentElement.classList.toggle('in-tab', navigator.standalone === fal
 
 navigator.serviceWorker?.register('sw.js').then(reg => reg.update()).catch(() => {}); // offline nincs mit frissíteni
 markPaired();
+if (localStorage.fonts) loadFonts(JSON.parse(localStorage.fonts)).catch(() => {});
 refresh().then(() => syncGmail());
