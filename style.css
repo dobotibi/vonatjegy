@@ -16,6 +16,9 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; backgrou
 button, select { font: inherit; color: inherit; border: 0; background: none; padding: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* — Archívum: a kártya kifakul, a kód olvasható marad — */
+.past .face { filter: saturate(.18) brightness(.85); }
+
 /* — Vezérlők — */
 .glass {
   display: grid; place-items: center; flex: none;
@@ -133,7 +136,9 @@ nav i { position: absolute; top: 4px; left: 0; height: 44px; width: 1px; border-
 #empty .install b { color: #fff; font-weight: 600; }
 .primary { min-height: 50px; padding: 0 28px; margin-top: 12px; border-radius: 25px; background: #1d62c9; font-weight: 600; transition: transform .14s ease-out, background .14s; }
 .primary:active { transform: scale(.97); background: #1753ad; }
-@media (display-mode: standalone) { .install { display: none; } }
+html:not(.in-tab) .install, .in-tab #empty .primary { display: none; }
+.plain { min-height: 44px; padding: 0 20px; color: #6aa5ff; font-weight: 600; }
+.plain:active { opacity: .6; }
 
 /* — Eredeti jegy — */
 dialog { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; border: 0; padding: 0; background: #1c1c1e; color: #fff; overflow: auto; overscroll-behavior: contain; }

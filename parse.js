@@ -48,7 +48,7 @@ export function parseItems(items) {
 
   const endY = lines.find(l => l.text.startsWith('Ára összesen'))?.y ?? 0;
   const seats = [];
-  let kind = null, fare = null, validTo = null;
+  let kind = null, fare = null;
   heads.forEach((h, n) => {
     const name = h.text.replace(/\s*\*\d+ db$/, '');
     const body = lines.filter(l => l.y < h.y && l.y > (heads[n + 1]?.y ?? endY)).map(l => l.text);
@@ -64,20 +64,16 @@ export function parseItems(items) {
     } else {
       kind ??= name;
       fare ??= body[1];
-      const v = body.map(t => t.match(/^Érvényes: .+ - (\d{4}\.\d{2}\.\d{2}\.) (\d\d:\d\d)$/)).find(Boolean);
-      if (v) validTo = iso(v[1], v[2]);
     }
   });
 
   const timetable = lines.find(l => l.text === '-> HOVÁ');
   const legs = timetable ? parseTimetable(items, timetable.y) : [];
   if (!legs.length) return null;
-  const last = legs.at(-1);
   return {
     civ, legs, seats, kind: kind ?? 'Helyjegy', fare: fare ?? 'Helyjegy',
     name: parseHolder(items, heads[0].y),
     departs: iso(legs[0].date, legs[0].dep),
-    validTo: validTo ?? iso(last.date, '23:59'),
   };
 }
 

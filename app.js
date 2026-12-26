@@ -14,19 +14,21 @@ const icon = id => {
 };
 
 /* — Tárolás: csak ezen a telefonon — */
-const db = new Promise((ok, fail) => {
+// Minden művelet új kapcsolatot nyit: az iOS a háttérbe tett app régi kapcsolatát megszakíthatja.
+const openDb = () => new Promise((ok, fail) => {
   const req = indexedDB.open('vonatjegy', 1);
   req.onupgradeneeded = () => req.result.createObjectStore('tickets', { keyPath: 'civ' });
   req.onsuccess = () => ok(req.result);
   req.onerror = () => fail(req.error);
 });
 const store = async (mode, run) => {
-  const tx = (await db).transaction('tickets', mode);
+  const db = await openDb();
+  const tx = db.transaction('tickets', mode);
   const req = run(tx.objectStore('tickets'));
   return new Promise((ok, fail) => {
     tx.oncomplete = () => ok(req?.result);
     tx.onerror = tx.onabort = () => fail(tx.error);
-  });
+  }).finally(() => db.close());
 };
 
 /* — PDF — */
@@ -42,16 +44,22 @@ async function loadPdfjs() {
 /* — Utazások — */
 const tripKey = t => t.legs.map(l => `${l.date}${l.train}${l.dep}`).join('|');
 
+// Az utazás napja után (az érkezés napjának éjfélétől) a jegy az archívumba kerül.
+function isPast(t) {
+  const { date, dep, arr } = t.legs.at(-1);
+  const [y, m, d] = date.split('.').map(Number);
+  return new Date() >= new Date(y, m - 1, d + (arr < dep ? 2 : 1));
+}
+
 function groupTrips(tickets) {
   const trips = new Map();
   for (const t of tickets) {
-    if (new Date(t.validTo) < new Date()) continue;
     if (!trips.has(tripKey(t))) trips.set(tripKey(t), []);
     trips.get(tripKey(t)).push(t);
   }
   return [...trips.values()]
     .map(list => list.sort((a, b) => a.civ.localeCompare(b.civ)))
-    .sort((a, b) => a[0].departs.localeCompare(b[0].departs));
+    .sort(([a], [b]) => isPast(a) - isPast(b) || a.departs.localeCompare(b.departs) * (isPast(a) ? -1 : 1));
 }
 
 const lower = s => s.toLocaleLowerCase('hu');
@@ -170,16 +178,21 @@ function layout() {
 
 function render() {
   const trip = trips[current];
+  $('#show-archive').hidden = !trips.length;
   $('#trip').hidden = !trip;
   $('#empty').hidden = !!trip;
   if (!trip) return;
 
   const dest = t => t[0].legs.at(-1).to;
   $('.title h1').replaceChildren(dest(trip), ...(trips.length > 1 ? [icon('i-down')] : []));
-  $('.title p').textContent = longDate(trip[0]);
+  $('#trip').classList.toggle('past', isPast(trip[0]));
+  $('.title p').textContent = longDate(trip[0]) + (isPast(trip[0]) ? ', archív' : '');
   const select = $('.title select');
   select.hidden = trips.length < 2;
-  select.replaceChildren(...trips.map((t, i) => new Option(`${dest(t)}, ${longDate(t[0])} ${t[0].legs[0].dep}`, i, false, i === current)));
+  const options = trips.map((t, i) => new Option(`${dest(t)}, ${longDate(t[0])} ${t[0].legs[0].dep}`, i, false, i === current));
+  const archive = el('optgroup', '', ...options.filter((_, i) => isPast(trips[i][0])));
+  archive.label = 'Archívum';
+  select.replaceChildren(...options.filter((_, i) => !isPast(trips[i][0])), ...(archive.children.length ? [archive] : []));
 
   deck.replaceChildren(...trip.map(t => passView(t, trip)));
   nav.hidden = trip.length < 2;
@@ -198,7 +211,8 @@ function render() {
 
 async function refresh(showKey) {
   trips = groupTrips(await store('readonly', s => s.getAll()));
-  current = Math.max(0, trips.findIndex(t => tripKey(t[0]) === showKey));
+  // Magától csak a még hátralévő utazás nyílik meg, az archívumot te választod ki.
+  current = showKey ? trips.findIndex(t => tripKey(t[0]) === showKey) : trips.findIndex(t => !isPast(t[0]));
   render();
 }
 
@@ -225,7 +239,7 @@ async function addFiles(files) {
   if (added) {
     navigator.storage?.persist?.();
     await refresh(tripKey(added));
-    if (new Date(added.validTo) < new Date()) toast('Ez a jegy már lejárt.');
+    if (isPast(added)) toast('Ez az utazás már elmúlt, az archívumba került.');
   }
   if (failed.length) toast(`Nem sikerült beolvasni: ${failed.join(', ')}`);
 }
@@ -234,6 +248,7 @@ async function addFiles(files) {
 const input = $('#files');
 document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => input.click(); });
 input.onchange = async () => { await addFiles([...input.files]); input.value = ''; };
+$('#show-archive').onclick = () => { current = 0; render(); };
 $('.title select').onchange = e => { current = +e.target.value; render(); };
 deck.addEventListener('scroll', moveThumb, { passive: true });
 addEventListener('resize', layout);
@@ -264,7 +279,17 @@ async function stayAwake() {
   if (document.visibilityState !== 'visible' || !trips.length || (lock && !lock.released)) return;
   lock = await navigator.wakeLock?.request('screen').catch(() => null);
 }
-document.addEventListener('visibilitychange', stayAwake);
+let shownOn = new Date().toDateString();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && shownOn !== new Date().toDateString()) {
+    shownOn = new Date().toDateString();
+    refresh();
+  }
+  stayAwake();
+});
 
-navigator.serviceWorker?.register('sw.js');
+// iPhone-on a böngészőfül és a főképernyős app külön tárol, ezért a fülben a telepítést kérjük.
+document.documentElement.classList.toggle('in-tab', navigator.standalone === false);
+
+navigator.serviceWorker?.register('sw.js').then(reg => reg.update()).catch(() => {}); // offline nincs mit frissíteni
 refresh();
