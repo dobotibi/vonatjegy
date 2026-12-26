@@ -225,16 +225,19 @@ function toast(text) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
 }
 
+async function savePdf(pdf) {
+  const ticket = await readTicket(await loadPdfjs(), pdf).catch(() => null);
+  if (ticket) await store('readwrite', s => s.put({ ...ticket, pdf }));
+  return ticket;
+}
+
 async function addFiles(files) {
-  const lib = await loadPdfjs();
   const failed = [];
   let added;
   for (const file of files) {
-    const pdf = new Uint8Array(await file.arrayBuffer());
-    const ticket = await readTicket(lib, pdf).catch(() => null);
-    if (!ticket) { failed.push(file.name); continue; }
-    await store('readwrite', s => s.put({ ...ticket, pdf }));
-    added = ticket;
+    const ticket = await savePdf(new Uint8Array(await file.arrayBuffer()));
+    if (ticket) added = ticket;
+    else failed.push(file.name);
   }
   if (added) {
     navigator.storage?.persist?.();
@@ -244,9 +247,72 @@ async function addFiles(files) {
   if (failed.length) toast(`Nem sikerült beolvasni: ${failed.join(', ')}`);
 }
 
+/* — Gmail: a saját Google-szkripted adja át az új jegyleveleket — */
+const PAIR = /^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)#(\w{32,})$/;
+const ask = async (pair, id) => {
+  const [, url, key] = pair.match(PAIR);
+  const res = await fetch(url, { method: 'POST', body: JSON.stringify({ key, id }) });
+  return res.json();
+};
+const fromBase64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const markPaired = () => document.documentElement.classList.toggle('paired', !!localStorage.pair);
+
+let syncing = false, lastSync = 0;
+async function syncGmail(manual) {
+  if (!localStorage.pair || syncing || (!manual && Date.now() - lastSync < 60000)) return;
+  syncing = true;
+  lastSync = Date.now();
+  if (manual) toast('Keresem az új jegyeket…');
+  const seen = new Set(JSON.parse(localStorage.seenMails ?? '[]'));
+  const added = [];
+  let ok = true;
+  try {
+    const { ids, error } = await ask(localStorage.pair);
+    if (error) throw new Error(error);
+    for (const id of ids.filter(i => !seen.has(i))) {
+      const { pdfs } = await ask(localStorage.pair, id);
+      for (const pdf of pdfs) added.push(await savePdf(fromBase64(pdf)));
+      seen.add(id);
+      localStorage.seenMails = JSON.stringify([...seen]);
+    }
+  } catch {
+    ok = false;
+  }
+  syncing = false;
+  const tickets = added.filter(Boolean);
+  if (tickets.length) {
+    navigator.storage?.persist?.();
+    // Ha épp egy jegyet mutatsz, a kártya a helyén marad, az új utazás a menübe kerül.
+    const open = trips[current], at = open && page();
+    await refresh(open && tripKey(open[0]));
+    if (open) deck.scrollLeft = at * (deck.firstChild.offsetWidth + 10);
+    toast(`${tickets.length} jegy érkezett a Gmailből.`);
+  } else if (manual) {
+    toast(ok ? 'Nincs új jegy.' : 'A Gmailt most nem érem el. Próbáld újra később.');
+  }
+  if (tickets.length < added.length) toast(`${added.length - tickets.length} jegyet nem sikerült beolvasni, nézd meg a levélben.`);
+}
+
 /* — Események — */
 const input = $('#files');
-document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => input.click(); });
+document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => { $('#add').close(); input.click(); }; });
+document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => b.closest('dialog').close(); });
+document.querySelectorAll('.sheet').forEach(d => { d.addEventListener('click', e => { if (e.target === d) d.close(); }); });
+$('#show-add').onclick = () => $('#add').showModal();
+$('.sync').onclick = () => { $('#add').close(); syncGmail(true); };
+document.querySelectorAll('.connect').forEach(b => { b.onclick = () => { $('#add').close(); $('#pair').showModal(); }; });
+$('#save-pair').onclick = async () => {
+  const code = $('#pair input').value.trim();
+  const check = PAIR.test(code) && await ask(code).catch(() => null);
+  if (!check?.ids) {
+    $('#pair p').textContent = 'Ez a kód nem jó, vagy nincs internet. Másold be újra az egészet.';
+    return;
+  }
+  localStorage.pair = code;
+  markPaired();
+  $('#pair').close();
+  syncGmail(true);
+};
 input.onchange = async () => { await addFiles([...input.files]); input.value = ''; };
 $('#show-archive').onclick = () => { current = 0; render(); };
 $('.title select').onchange = e => { current = +e.target.value; render(); };
@@ -285,6 +351,7 @@ document.addEventListener('visibilitychange', () => {
     shownOn = new Date().toDateString();
     refresh();
   }
+  if (document.visibilityState === 'visible') syncGmail();
   stayAwake();
 });
 
@@ -292,4 +359,5 @@ document.addEventListener('visibilitychange', () => {
 document.documentElement.classList.toggle('in-tab', navigator.standalone === false);
 
 navigator.serviceWorker?.register('sw.js').then(reg => reg.update()).catch(() => {}); // offline nincs mit frissíteni
-refresh();
+markPaired();
+refresh().then(() => syncGmail());

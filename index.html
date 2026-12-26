@@ -5,8 +5,8 @@
 <title>Vonatjegy</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<!-- A jegyadat nem hagyhatja el a telefont: a böngésző minden külső kapcsolatot tilt. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; object-src 'none'; form-action 'none'">
+<!-- Az app csak a saját Gmail-szkripteddel beszélhet, minden más külső kapcsolatot tilt a böngésző. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src data: blob:; object-src 'none'; form-action 'none'">
 <meta name="theme-color" content="#000000">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -33,7 +33,7 @@
       <select aria-label="Utazás kiválasztása"></select>
     </label>
     <button class="glass" id="show-original" aria-label="Eredeti jegy"><svg><use href="#i-doc"/></svg></button>
-    <button class="glass" data-add aria-label="Jegyek hozzáadása"><svg><use href="#i-plus"/></svg></button>
+    <button class="glass" id="show-add" aria-label="Jegyek hozzáadása"><svg><use href="#i-plus"/></svg></button>
   </header>
   <div id="deck"></div>
   <nav aria-label="Utasok"></nav>
@@ -45,6 +45,7 @@
   <p>Válaszd ki a MÁV-tól kapott PDF-eket, egyszerre akár az összeset. A jegyek csak ezen a telefonon tárolódnak.</p>
   <button class="primary" data-add>PDF-ek kiválasztása</button>
   <p class="install">Előbb tedd ki a főképernyőre: <b>Megosztás</b>, majd <b>Főképernyőhöz adás</b>. A jegyeket az ikonról megnyitva add hozzá, így bezárás után is megmaradnak.</p>
+  <button class="plain connect">Összekötés a Gmaillel</button>
   <button class="plain" id="show-archive">Archívum</button>
 </main>
 
@@ -54,6 +55,21 @@
     <button class="glass text" id="close">Kész</button>
   </div>
   <div class="paper"></div>
+</dialog>
+
+<dialog id="add" class="sheet">
+  <button class="primary" data-add>PDF-ek kiválasztása</button>
+  <button class="primary quiet sync">Új jegyek keresése a Gmailben</button>
+  <button class="primary quiet connect">Összekötés a Gmaillel</button>
+  <button class="plain" data-close>Mégse</button>
+</dialog>
+
+<dialog id="pair" class="sheet">
+  <h2>Összekötés a Gmaillel</h2>
+  <p>Másold ide a kapcsolati kódot. Utána az új MÁV-jegyek maguktól megjelennek.</p>
+  <input type="text" aria-label="Kapcsolati kód" placeholder="Kapcsolati kód" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="done">
+  <button class="primary" id="save-pair">Összekötés</button>
+  <button class="plain" data-close>Mégse</button>
 </dialog>
 
 <p id="toast" role="alert" hidden></p>
