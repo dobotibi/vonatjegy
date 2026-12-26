@@ -1,0 +1,163 @@
+:root {
+  --gutter: 16px;
+  --notch: 11px;
+  --ink: #fff;
+  --soft: rgb(255 255 255 / .62);
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  font: 17px/1.3 -apple-system, system-ui, sans-serif;
+  color: var(--ink);
+  background: #000;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #000; }
+button, select { font: inherit; color: inherit; border: 0; background: none; padding: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* — Vezérlők — */
+.glass {
+  display: grid; place-items: center; flex: none;
+  width: 44px; height: 44px; border-radius: 22px;
+  background: rgb(120 120 128 / .3);
+  box-shadow: inset 0 .5px 0 rgb(255 255 255 / .22), inset 0 0 0 .5px rgb(255 255 255 / .08);
+  -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+  transition: transform .14s ease-out, background .14s;
+}
+.glass:active { transform: scale(.94); background: rgb(120 120 128 / .5); }
+.glass.text { width: auto; padding: 0 18px; font-weight: 600; }
+.danger { color: #ff6961; }
+
+/* — Utazás — */
+#trip {
+  height: 100dvh; display: flex; flex-direction: column; gap: 14px;
+  padding: calc(env(safe-area-inset-top) + 6px) 0 calc(max(env(safe-area-inset-bottom), 14px) + 2px);
+}
+header { display: flex; align-items: center; gap: 10px; padding: 0 var(--gutter) 0 calc(var(--gutter) + 4px); }
+.title { position: relative; flex: 1; min-width: 0; }
+.title h1 { font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title h1 svg { width: 18px; height: 18px; stroke-width: 2.6; margin-left: 6px; opacity: .6; }
+.title p { font-size: 15px; color: var(--soft); }
+.title select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+
+/* — Lapozás: a böngésző saját fizikája — */
+#deck {
+  flex: 1; min-height: 0; display: flex; gap: 10px;
+  padding: 0 var(--gutter); scroll-padding: 0 var(--gutter);
+  overflow: auto hidden; scroll-snap-type: x mandatory;
+  scrollbar-width: none; overscroll-behavior-x: contain;
+}
+#deck::-webkit-scrollbar { display: none; }
+
+.pass {
+  flex: 0 0 100%; min-width: 0; height: 100%; max-height: 700px;
+  scroll-snap-align: start; scroll-snap-stop: always;
+  display: flex; flex-direction: column;
+}
+.face {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  padding: 18px 20px 22px;
+  border-radius: 26px 26px 0 0;
+  background:
+    radial-gradient(120% 70% at 15% 0%, rgb(255 255 255 / .16), transparent 60%),
+    linear-gradient(172deg, #1d62c9 0%, #134596 52%, #0d3172 100%);
+  -webkit-mask:
+    radial-gradient(var(--notch) at 0 100%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(var(--notch) at 100% 100%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.stub {
+  flex: none; display: grid; justify-items: center; align-content: center; gap: 12px;
+  padding: 24px 0 16px;
+  border-radius: 0 0 26px 26px;
+  background: #fff; color: #000;
+  -webkit-mask:
+    radial-gradient(var(--notch) at 0 0, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(var(--notch) at 100% 0, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.code { display: grid; place-items: center; }
+.stub canvas { display: block; }
+.stub span { font-size: 13px; font-weight: 500; letter-spacing: .04em; color: rgb(0 0 0 / .6); font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
+
+.op { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.op span:first-child { display: flex; align-items: center; gap: 7px; font-weight: 700; }
+.op svg { width: 21px; height: 21px; }
+
+.label { display: block; font-size: 11px; line-height: 1.2; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--soft); }
+
+.route { display: grid; gap: 2px 12px; }
+.route div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.route .st { font-size: 16px; font-weight: 500; }
+.route .st + .st { text-align: right; }
+.route time { font-size: 38px; line-height: 1.1; font-weight: 600; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.track { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--soft); white-space: nowrap; }
+.track::before, .track::after { content: ""; flex: 1; height: 1.5px; border-radius: 1px; background: rgb(255 255 255 / .32); }
+
+/* A lényeg: kocsi és helyek, ezt kell a peronról is látni */
+.place { display: flex; justify-content: space-between; padding: 14px 0; border-block: .5px solid rgb(255 255 255 / .24); }
+.place b { display: block; font-size: 46px; line-height: 1.02; font-weight: 700; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.place.many b { font-size: 36px; }
+.seats { position: relative; }
+.seats::before { content: ""; position: absolute; inset: 1px auto 1px -26px; width: .5px; background: rgb(255 255 255 / .4); }
+.row { display: flex; gap: 4px 12px; }
+.many .row { flex-wrap: wrap; }
+.seat { text-align: center; }
+.seat small { display: block; min-height: 1.3em; font-size: 12px; font-weight: 500; }
+.seats.own .seat:not(.me) { opacity: .42; }
+
+.meta { display: flex; justify-content: space-between; gap: 12px; }
+.meta div { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta div:not(:first-child) { flex: none; }
+.meta div:last-child { text-align: right; }
+
+/* Átszállás: több vonat egy kártyán */
+.face.multi { gap: 8px; overflow-y: auto; scrollbar-width: none; }
+.face.multi .route time { font-size: 26px; }
+.face.multi .route .st { font-size: 15px; }
+.face.multi .place { padding: 7px 0; }
+.face.multi .place b { font-size: 30px; }
+
+/* — Utasváltó: a kijelölés együtt mozog az ujjaddal — */
+nav { flex: none; align-self: center; max-width: calc(100% - 2 * var(--gutter)); position: relative; display: flex; padding: 4px; border-radius: 26px; background: rgb(120 120 128 / .24); box-shadow: inset 0 .5px 0 rgb(255 255 255 / .16); overflow: auto hidden; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+nav button { position: relative; min-width: 72px; height: 44px; padding: 0 14px; font-size: 15px; font-weight: 600; border-radius: 22px; transition: opacity .14s; }
+nav button:active { opacity: .6; }
+nav i { position: absolute; top: 4px; left: 0; height: 44px; width: 1px; border-radius: 22px; background: rgb(255 255 255 / .2); box-shadow: inset 0 .5px 0 rgb(255 255 255 / .25); }
+
+/* — Üres állapot — */
+#empty { height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: env(safe-area-inset-top) 32px env(safe-area-inset-bottom); text-align: center; }
+#empty .mark { width: 60px; height: 60px; margin-bottom: 8px; color: #4c93ff; }
+#empty h1 { font-size: 28px; letter-spacing: -.02em; }
+#empty p { max-width: 21em; color: var(--soft); text-wrap: pretty; }
+#empty .install { font-size: 15px; margin-top: 12px; }
+#empty .install b { color: #fff; font-weight: 600; }
+.primary { min-height: 50px; padding: 0 28px; margin-top: 12px; border-radius: 25px; background: #1d62c9; font-weight: 600; transition: transform .14s ease-out, background .14s; }
+.primary:active { transform: scale(.97); background: #1753ad; }
+@media (display-mode: standalone) { .install { display: none; } }
+
+/* — Eredeti jegy — */
+dialog { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; border: 0; padding: 0; background: #1c1c1e; color: #fff; overflow: auto; overscroll-behavior: contain; }
+dialog[open] { animation: rise .38s var(--ease); }
+@keyframes rise { from { transform: translateY(100%); } }
+.tools { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 8px) var(--gutter) 10px; }
+.paper { padding: 0 var(--gutter) calc(env(safe-area-inset-bottom) + 20px); }
+.paper canvas { display: block; width: 100%; border-radius: 8px; background: #fff; }
+
+#toast { position: fixed; z-index: 9; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 84px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 48px); padding: 12px 18px; border-radius: 22px; background: #3a3a3c; font-size: 15px; font-weight: 500; text-align: center; animation: fade .2s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+
+/* Kis kijelző (iPhone SE, mini) */
+@media (max-height: 740px) {
+  #trip { gap: 10px; }
+  .face { padding: 14px 18px 18px; gap: 8px; }
+  .place { padding: 10px 0; }
+  .route time { font-size: 32px; }
+  .place b { font-size: 42px; }
+  .stub { padding: 18px 0 12px; gap: 8px; }
+}
+@media (max-width: 380px) { .meta { font-size: 15px; } }
+@media (prefers-reduced-motion: reduce) {
+  dialog[open] { animation-name: fade; }
+  .glass, .primary { transition: none; }
+}
+@media (prefers-contrast: more) { :root { --soft: rgb(255 255 255 / .85); } .seats.own .seat:not(.me) { opacity: .7; } }

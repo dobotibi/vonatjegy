@@ -1,0 +1,270 @@
+import { readTicket } from './parse.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, cls, ...kids) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...kids);
+  return node;
+};
+const icon = id => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.innerHTML = `<use href="#${id}"/>`;
+  return svg;
+};
+
+/* — Tárolás: csak ezen a telefonon — */
+const db = new Promise((ok, fail) => {
+  const req = indexedDB.open('vonatjegy', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('tickets', { keyPath: 'civ' });
+  req.onsuccess = () => ok(req.result);
+  req.onerror = () => fail(req.error);
+});
+const store = async (mode, run) => {
+  const tx = (await db).transaction('tickets', mode);
+  const req = run(tx.objectStore('tickets'));
+  return new Promise((ok, fail) => {
+    tx.oncomplete = () => ok(req?.result);
+    tx.onerror = tx.onabort = () => fail(tx.error);
+  });
+};
+
+/* — PDF — */
+let pdfjs;
+async function loadPdfjs() {
+  if (!pdfjs) {
+    pdfjs = await import('./vendor/pdf.min.js');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.js', import.meta.url).href;
+  }
+  return pdfjs;
+}
+
+/* — Utazások — */
+const tripKey = t => t.legs.map(l => `${l.date}${l.train}${l.dep}`).join('|');
+
+function groupTrips(tickets) {
+  const trips = new Map();
+  for (const t of tickets) {
+    if (new Date(t.validTo) < new Date()) continue;
+    if (!trips.has(tripKey(t))) trips.set(tripKey(t), []);
+    trips.get(tripKey(t)).push(t);
+  }
+  return [...trips.values()]
+    .map(list => list.sort((a, b) => a.civ.localeCompare(b.civ)))
+    .sort((a, b) => a[0].departs.localeCompare(b[0].departs));
+}
+
+const lower = s => s.toLocaleLowerCase('hu');
+const title = s => lower(s).replace(/(^|[\s-])(\p{L})/gu, (_, gap, c) => gap + c.toLocaleUpperCase('hu'));
+const holder = t => t.name ?? (/kutya/i.test(t.kind) ? 'Kutya' : t.kind);
+const firstName = t => holder(t).split(' ').at(-1);
+const longDate = t => new Date(t.departs).toLocaleDateString('hu', { month: 'long', day: 'numeric', weekday: 'long' });
+const minutes = hm => hm.split(':').reduce((h, m) => h * 60 + +m, 0);
+function duration({ dep, arr }) {
+  const d = (minutes(arr) - minutes(dep) + 1440) % 1440;
+  return [d >= 60 && `${Math.floor(d / 60)} ó`, d % 60 && `${d % 60} p`].filter(Boolean).join(' ');
+}
+
+const seatsOn = (leg, tickets) => tickets.flatMap(t => t.seats
+  .filter(s => s.train?.split(' ').includes(leg.train))
+  .flatMap(s => s.nums.map(num => ({ num: +num, pos: lower(s.pos), car: s.car, train: s.train, civ: t.civ }))))
+  .sort((a, b) => a.num - b.num);
+
+/* — Jegykártya — */
+function legView(leg, ticket, tickets) {
+  const seats = seatsOn(leg, tickets);
+  const [cat, no, ...name] = (seats[0]?.train ?? leg.train).split(' ');
+  const time = v => { const n = el('time', '', v); n.dateTime = v; return n; };
+  const parts = [
+    el('div', 'op',
+      el('span', '', icon('i-train'), 'MÁV'),
+      el('span', '', name.length ? `${cat} ${no} ${title(name.join(' '))}` : `${leg.train}. sz. vonat`)),
+    el('div', 'route',
+      el('div', '', el('span', 'st', leg.from), el('span', 'st', leg.to)),
+      el('div', '', time(leg.dep), el('span', 'track', duration(leg)), time(leg.arr))),
+  ];
+  const cars = [...new Set(seats.map(s => s.car))]
+    .sort((a, b) => seats.some(s => s.civ === ticket.civ && s.car === b) - seats.some(s => s.civ === ticket.civ && s.car === a));
+  for (const car of cars) {
+    const here = seats.filter(s => s.car === car);
+    const own = seats.some(s => s.civ === ticket.civ);
+    parts.push(el('div', `place${here.length > 3 ? ' many' : ''}`,
+      el('div', '', el('span', 'label', 'Kocsi'), el('b', '', car)),
+      el('div', `seats${own ? ' own' : ''}`,
+        el('span', 'label', here.length > 1 ? 'Helyek' : 'Hely'),
+        el('div', 'row', ...here.map(s => el('div', `seat${s.civ === ticket.civ ? ' me' : ''}`, el('b', '', `${s.num}`), el('small', '', s.pos)))))));
+  }
+  return parts;
+}
+
+function passView(ticket, tickets) {
+  const field = (label, value) => el('div', '', el('span', 'label', label), value);
+  const canvas = el('canvas');
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', `${holder(ticket)} vonalkódja`);
+  const pass = el('article', 'pass',
+    el('div', `face${ticket.legs.length > 1 ? ' multi' : ''}`,
+      ...ticket.legs.flatMap(leg => legView(leg, ticket, tickets)),
+      el('div', 'meta',
+        field('Utas', holder(ticket)),
+        field('Jegy', ticket.name ? ticket.fare : ticket.kind),
+        field('Osztály', ticket.legs[0].cls))),
+    el('div', 'stub', el('div', 'code', canvas), el('span', '', ticket.civ)));
+  pass.setAttribute('aria-label', holder(ticket));
+  return pass;
+}
+
+// Minden kódmodul egész számú képpont, hogy a leolvasó éles éleket lásson.
+// A sorok 1,5× magasabbak a MÁV-énál: a PDF417 ajánlása legalább 3 modul.
+function drawBarcode(canvas, { w, h, px }, avail) {
+  const src = document.createElement('canvas');
+  [src.width, src.height] = [w, h];
+  const img = new ImageData(w, h);
+  px.forEach((dark, i) => img.data.set(dark ? [0, 0, 0, 255] : [255, 255, 255, 255], i * 4));
+  src.getContext('2d').putImageData(img, 0, 0);
+
+  const dpr = window.devicePixelRatio;
+  const modules = w / 2;
+  let scale = Math.floor((avail * dpr) / modules);
+  if (scale * modules < avail * dpr * .88) scale = (avail * dpr) / modules;
+  const stretch = window.innerHeight < 740 ? 1.2 : 1.5;
+  canvas.width = Math.round(modules * scale);
+  canvas.height = Math.round((h / 2) * scale * stretch);
+  canvas.style.width = `${canvas.width / dpr}px`;
+  canvas.style.height = `${canvas.height / dpr}px`;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+}
+
+/* — Képernyő — */
+const deck = $('#deck');
+const nav = $('nav');
+let trips = [], current = 0;
+
+const page = () => Math.round(deck.scrollLeft / (deck.firstChild.offsetWidth + 10));
+
+function moveThumb() {
+  const thumb = $('i', nav);
+  if (!thumb) return;
+  const tabs = [...nav.querySelectorAll('button')];
+  const at = Math.min(Math.max(deck.scrollLeft / (deck.firstChild.offsetWidth + 10), 0), tabs.length - 1);
+  const [a, b] = [tabs[Math.floor(at)], tabs[Math.ceil(at)]];
+  const mix = at % 1;
+  thumb.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * mix}px`;
+  thumb.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * mix}px)`;
+  tabs.forEach((tab, i) => tab.toggleAttribute('aria-current', i === Math.round(at)));
+  nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+}
+
+function layout() {
+  const trip = trips[current];
+  if (!trip) return;
+  const canvases = [...deck.querySelectorAll('canvas')];
+  canvases.forEach((c, i) => drawBarcode(c, trip[i].barcode, deck.firstChild.offsetWidth - 12));
+  // Utasonként más a kód magassága. A legmagasabbhoz igazítunk, hogy lapozáskor semmi ne ugorjon.
+  const tallest = Math.max(...canvases.map(c => parseFloat(c.style.height)));
+  canvases.forEach(c => { c.parentNode.style.height = `${tallest}px`; });
+  moveThumb();
+}
+
+function render() {
+  const trip = trips[current];
+  $('#trip').hidden = !trip;
+  $('#empty').hidden = !!trip;
+  if (!trip) return;
+
+  const dest = t => t[0].legs.at(-1).to;
+  $('.title h1').replaceChildren(dest(trip), ...(trips.length > 1 ? [icon('i-down')] : []));
+  $('.title p').textContent = longDate(trip[0]);
+  const select = $('.title select');
+  select.hidden = trips.length < 2;
+  select.replaceChildren(...trips.map((t, i) => new Option(`${dest(t)}, ${longDate(t[0])} ${t[0].legs[0].dep}`, i, false, i === current)));
+
+  deck.replaceChildren(...trip.map(t => passView(t, trip)));
+  nav.hidden = trip.length < 2;
+  nav.replaceChildren(el('i'), ...trip.map((t, i) => {
+    const tab = el('button', '', firstName(t));
+    tab.onclick = () => deck.scrollTo({
+      left: i * (deck.firstChild.offsetWidth + 10),
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    });
+    return tab;
+  }));
+  deck.scrollLeft = 0;
+  layout();
+  stayAwake();
+}
+
+async function refresh(showKey) {
+  trips = groupTrips(await store('readonly', s => s.getAll()));
+  current = Math.max(0, trips.findIndex(t => tripKey(t[0]) === showKey));
+  render();
+}
+
+let toastTimer;
+function toast(text) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
+}
+
+async function addFiles(files) {
+  const lib = await loadPdfjs();
+  const failed = [];
+  let added;
+  for (const file of files) {
+    const pdf = new Uint8Array(await file.arrayBuffer());
+    const ticket = await readTicket(lib, pdf).catch(() => null);
+    if (!ticket) { failed.push(file.name); continue; }
+    await store('readwrite', s => s.put({ ...ticket, pdf }));
+    added = ticket;
+  }
+  if (added) {
+    navigator.storage?.persist?.();
+    await refresh(tripKey(added));
+    if (new Date(added.validTo) < new Date()) toast('Ez a jegy már lejárt.');
+  }
+  if (failed.length) toast(`Nem sikerült beolvasni: ${failed.join(', ')}`);
+}
+
+/* — Események — */
+const input = $('#files');
+document.querySelectorAll('[data-add]').forEach(b => { b.onclick = () => input.click(); });
+input.onchange = async () => { await addFiles([...input.files]); input.value = ''; };
+$('.title select').onchange = e => { current = +e.target.value; render(); };
+deck.addEventListener('scroll', moveThumb, { passive: true });
+addEventListener('resize', layout);
+
+const original = $('#original');
+$('#show-original').onclick = async () => {
+  const canvas = el('canvas');
+  $('.paper').replaceChildren(canvas);
+  original.showModal();
+  const lib = await loadPdfjs();
+  const task = lib.getDocument({ data: trips[current][page()].pdf.slice(), verbosity: 0 });
+  const sheet = await (await task.promise).getPage(1);
+  const viewport = sheet.getViewport({ scale: 3 });
+  [canvas.width, canvas.height] = [viewport.width, viewport.height];
+  await sheet.render({ canvas, viewport }).promise;
+  await task.destroy();
+};
+$('#close').onclick = () => original.close();
+$('#remove').onclick = async () => {
+  if (!confirm('Törlöd az utazás összes jegyét erről a telefonról?')) return;
+  for (const t of trips[current]) await store('readwrite', s => s.delete(t.civ));
+  original.close();
+  await refresh();
+};
+
+let lock;
+async function stayAwake() {
+  if (document.visibilityState !== 'visible' || !trips.length || (lock && !lock.released)) return;
+  lock = await navigator.wakeLock?.request('screen').catch(() => null);
+}
+document.addEventListener('visibilitychange', stayAwake);
+
+navigator.serviceWorker?.register('sw.js');
+refresh();
