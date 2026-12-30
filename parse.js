@@ -30,11 +30,14 @@ function parseTimetable(items, headY) {
   const legs = [];
   for (let k = 0; k + 1 < times.length; k += 2) {
     const [a, b] = [times[k], times[k + 1]];
-    const date = dates.find(d => d.y <= a.y + 3 && d.y >= b.y - 3) ?? dates[0];
+    const inLeg = i => i.y <= a.y + 3 && i.y >= b.y - 3;
+    const date = dates.find(inLeg) ?? dates[0];
     legs.push({
       date: date.s, from: cell(a.y, 110, 400), dep: a.s,
       to: cell(b.y, 110, 400), arr: b.s,
-      train: cell(a.y, 460, 520), cls: rows.find(i => i.x > 520 && i.y <= a.y + 3 && i.y >= b.y - 3)?.s ?? '',
+      // A vonatszám hol az indulás sorában áll, hol a két állomás között.
+      train: rows.find(i => i.x >= 460 && i.x < 520 && inLeg(i) && /\d/.test(i.s))?.s ?? '',
+      cls: rows.find(i => i.x > 520 && inLeg(i))?.s ?? '',
     });
   }
   return legs;

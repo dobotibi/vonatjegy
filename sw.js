@@ -1,5 +1,5 @@
 // Minden fájl a telefonon van, így alagútban és térerő nélkül is azonnal nyílik.
-const CACHE = 'vonatjegy-5';
+const CACHE = 'vonatjegy-6';
 const FILES = ['./', 'style.css', 'app.js', 'parse.js', 'manifest.webmanifest',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'icons/180.png', 'icons/192.png', 'icons/512.png'];
 

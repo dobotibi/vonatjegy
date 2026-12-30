@@ -42,7 +42,7 @@ async function loadPdfjs() {
 }
 
 /* — Utazások — */
-const tripKey = t => t.legs.map(l => `${l.date}${l.train}${l.dep}`).join('|');
+const tripKey = t => t.legs.map(l => `${l.date}${l.dep}${l.from}${l.to}`).join('|');
 
 // Az utazás napja után (az érkezés napjának éjfélétől) a jegy az archívumba kerül.
 function isPast(t) {
@@ -68,8 +68,9 @@ const holder = t => t.name ?? (/kutya/i.test(t.kind) ? 'Kutya' : t.kind);
 const firstName = t => holder(t).split(' ').at(-1);
 const longDate = t => new Date(t.departs).toLocaleDateString('hu', { month: 'long', day: 'numeric', weekday: 'long' });
 
+// Átszállás nélkül minden hely ehhez a vonathoz tartozik, akkor is, ha a vonatszámot nem sikerült kiolvasni.
 const seatsOn = (leg, tickets) => tickets.flatMap(t => t.seats
-  .filter(s => s.train?.split(' ').includes(leg.train))
+  .filter(s => t.legs.length === 1 || s.train?.split(' ').includes(leg.train))
   .flatMap(s => s.nums.map(num => ({ num: +num, pos: lower(s.pos), car: s.car, train: s.train, civ: t.civ }))))
   .sort((a, b) => a.num - b.num);
 
